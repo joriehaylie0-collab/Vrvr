@@ -13,18 +13,23 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.Preview
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
 
 class MainActivity : AppCompatActivity() {
 
+    private lateinit var previewView: PreviewView
     private lateinit var statusLabel: TextView
 
     private val requestCameraPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             if (granted) {
-                statusLabel.text = "Camera: Ready (Stereo Mode)"
+                startBackCamera()
             } else {
-                statusLabel.text = "Camera: Permission Denied"
+                statusLabel.text = "VR VR — Camera Permission Denied"
             }
         }
 
@@ -34,80 +39,94 @@ class MainActivity : AppCompatActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         hideSystemBars()
 
-        val rootLayout = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
+        val rootFrame = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        }
+
+        previewView = PreviewView(this).apply {
+            implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+            scaleType = PreviewView.ScaleType.FILL_CENTER
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        }
+
+        val stereoOverlay = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.MATCH_PARENT
             )
         }
 
-        val leftEye = createEyeView("LEFT EYE")
-        val divider = View(this).apply {
-            setBackgroundColor(Color.DKGRAY)
+        val leftEyeFrame = createEyeOverlay("LEFT EYE")
+        val centerDivider = View(this).apply {
+            setBackgroundColor(Color.parseColor("#AA000000"))
             layoutParams = LinearLayout.LayoutParams(
-                4,
+                6,
                 LinearLayout.LayoutParams.MATCH_PARENT
             )
         }
-        val rightEye = createEyeView("RIGHT EYE")
+        val rightEyeFrame = createEyeOverlay("RIGHT EYE")
 
-        rootLayout.addView(leftEye)
-        rootLayout.addView(divider)
-        rootLayout.addView(rightEye)
+        stereoOverlay.addView(leftEyeFrame)
+        stereoOverlay.addView(centerDivider)
+        stereoOverlay.addView(rightEyeFrame)
 
         statusLabel = TextView(this).apply {
-            text = "VR VR — Checking Camera..."
+            text = "VR VR — Starting Passthrough..."
             setTextColor(Color.WHITE)
-            textSize = 14f
+            textSize = 13f
             setTypeface(typeface, Typeface.BOLD)
-            setBackgroundColor(Color.parseColor("#88000000"))
+            setBackgroundColor(Color.parseColor("#99000000"))
             setPadding(24, 10, 24, 10)
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.WRAP_CONTENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT,
                 Gravity.TOP or Gravity.CENTER_HORIZONTAL
             ).apply {
-                topMargin = 20
+                topMargin = 18
             }
         }
 
-        val container = FrameLayout(this).apply {
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
-            )
-            addView(rootLayout)
-            addView(statusLabel)
-        }
+        rootFrame.addView(previewView)
+        rootFrame.addView(stereoOverlay)
+        rootFrame.addView(statusLabel)
 
-        setContentView(container)
+        setContentView(rootFrame)
         checkAndRequestCamera()
     }
 
-    private fun createEyeView(label: String): FrameLayout {
+    private fun createEyeOverlay(eyeTitle: String): FrameLayout {
         return FrameLayout(this).apply {
-            setBackgroundColor(Color.parseColor("#101418"))
             layoutParams = LinearLayout.LayoutParams(
                 0,
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 1f
             )
 
-            val eyeText = TextView(this@MainActivity).apply {
-                text = label
-                setTextColor(Color.parseColor("#70C5FF"))
-                textSize = 18f
+            val badge = TextView(this@MainActivity).apply {
+                text = eyeTitle
+                setTextColor(Color.parseColor("#80D8FF"))
+                textSize = 12f
                 setTypeface(typeface, Typeface.BOLD)
+                setBackgroundColor(Color.parseColor("#66000000"))
+                setPadding(14, 6, 14, 6)
                 layoutParams = FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.WRAP_CONTENT,
                     FrameLayout.LayoutParams.WRAP_CONTENT,
-                    Gravity.CENTER
-                )
+                    Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+                ).apply {
+                    bottomMargin = 18
+                }
             }
 
-            addView(eyeText)
+            addView(badge)
         }
     }
 
@@ -115,12 +134,31 @@ class MainActivity : AppCompatActivity() {
         when {
             ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) ==
                 PackageManager.PERMISSION_GRANTED -> {
-                statusLabel.text = "Camera: Ready (Stereo Mode)"
+                startBackCamera()
             }
             else -> {
                 requestCameraPermission.launch(Manifest.permission.CAMERA)
             }
         }
+    }
+
+    private fun startBackCamera() {
+        val cameraProviderFuture = ProcessCameraProvider.getInstance(this)
+        cameraProviderFuture.addListener({
+            try {
+                val cameraProvider = cameraProviderFuture.get()
+                val preview = Preview.Builder().build().also {
+                    it.setSurfaceProvider(previewView.surfaceProvider)
+                }
+
+                val cameraSelector = CameraSelector.DEFAULT_BACK_CAMERA
+                cameraProvider.unbindAll()
+                cameraProvider.bindToLifecycle(this, cameraSelector, preview)
+                statusLabel.text = "VR VR — Back Camera Live"
+            } catch (e: Exception) {
+                statusLabel.text = "VR VR — Camera Error: ${e.localizedMessage ?: "Unknown"}"
+            }
+        }, ContextCompat.getMainExecutor(this))
     }
 
     private fun hideSystemBars() {
